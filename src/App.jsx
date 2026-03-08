@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 
 const QUARTERS = [
   { id: "Q1", label: "Q1 2026", range: "Mar 4 – Jun 30" },
@@ -138,6 +138,29 @@ const INITIAL_GOALS = {
   ],
 };
 
+// ─── Storage helpers ──────────────────────────────────────────────────────────
+const STORAGE_KEYS = {
+  goals: "goaltracker-goals",
+  daily: "goaltracker-daily",
+  weeklyNotes: "goaltracker-weekly-notes",
+  weeklyPri: "goaltracker-weekly-pri",
+  activeQ: "goaltracker-active-q",
+};
+
+function loadFromStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) return JSON.parse(raw);
+  } catch (_) {}
+  return fallback;
+}
+
+function saveToStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) {}
+}
+
 // ─── Modal wrapper ───────────────────────────────────────────────────────────
 function Modal({ title, onClose, children }) {
   return (
@@ -153,12 +176,10 @@ function Modal({ title, onClose, children }) {
   );
 }
 
-// ─── Label ───────────────────────────────────────────────────────────────────
 function Label({ text, color="#5a5a7a" }) {
   return <div style={{ fontSize:10, letterSpacing:2, color, marginBottom:6 }}>{text}</div>;
 }
 
-// ─── GoalForm ─────────────────────────────────────────────────────────────────
 function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
   const normalize = (g) => ({
     ...g,
@@ -177,7 +198,6 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
     if (!f.quest.trim()) { alert("Quest name is required."); return; }
     const milestones = f.milestones.filter(m => m.trim()).map(m => ({ text: m.trim(), done: false }));
     if (!milestones.length) { alert("Add at least one milestone."); return; }
-    // Preserve done state if editing
     const existingMs = Array.isArray(initial.milestones) ? initial.milestones : [];
     const mergedMs = milestones.map((m, i) => ({ ...m, done: existingMs[i]?.done || false }));
     onSave({
@@ -204,7 +224,6 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
 
   return (
     <div>
-      {/* Name + Category */}
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12, marginBottom:14 }}>
         <div>
           <Label text="QUEST NAME *" />
@@ -218,13 +237,11 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
         </div>
       </div>
 
-      {/* Identity */}
       <div style={{ marginBottom:14 }}>
         <Label text='IDENTITY  (I am…)' />
         <input style={inputSx} value={f.identity} onChange={e => set("identity", e.target.value)} placeholder='"I am a builder who ships real products"' />
       </div>
 
-      {/* WOOP */}
       <div style={{ fontSize:10, letterSpacing:3, color:"#5a5a7a", margin:"18px 0 12px", borderBottom:"1px solid rgba(255,255,255,0.05)", paddingBottom:8 }}>WOOP METHOD</div>
       {woop.map(w => (
         <div key={w.key} style={{ marginBottom:12 }}>
@@ -233,7 +250,6 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
         </div>
       ))}
 
-      {/* Milestones */}
       <div style={{ fontSize:10, letterSpacing:3, color:"#5a5a7a", margin:"18px 0 12px", borderBottom:"1px solid rgba(255,255,255,0.05)", paddingBottom:8 }}>MILESTONES *</div>
       {f.milestones.map((m, i) => (
         <div key={i} style={{ display:"flex", gap:8, marginBottom:8, alignItems:"center" }}>
@@ -248,7 +264,6 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
         + Add Milestone
       </button>
 
-      {/* Actions */}
       <div style={{ display:"flex", gap:10, marginTop:22, justifyContent:"flex-end" }}>
         <button onClick={onCancel} style={{ background:"transparent", border:"1px solid rgba(255,255,255,0.08)", color:"#6a6a8a", borderRadius:8, padding:"9px 20px", cursor:"pointer", fontSize:13, fontFamily:"'DM Mono',monospace" }}>Cancel</button>
         <button onClick={save} style={{ background:"linear-gradient(135deg,#3b82f6,#8b5cf6)", border:"none", color:"#fff", borderRadius:8, padding:"9px 24px", cursor:"pointer", fontSize:13, fontWeight:600, fontFamily:"'Syne',sans-serif", letterSpacing:0.5 }}>
@@ -261,6 +276,7 @@ function GoalForm({ initial = BLANK_FORM, onSave, onCancel }) {
 
 // ─── Main App ─────────────────────────────────────────────────────────────────
 export default function GoalTracker() {
+  const [loaded, setLoaded]             = useState(false);
   const [activeQ, setActiveQ]           = useState("Q1");
   const [goals, setGoals]               = useState(INITIAL_GOALS);
   const [expanded, setExpanded]         = useState(null);
@@ -268,8 +284,38 @@ export default function GoalTracker() {
   const [weeklyNotes, setWeeklyNotes]   = useState({ career:"", academics:"", health:"" });
   const [weeklyPri, setWeeklyPri]       = useState("");
   const [daily, setDaily]               = useState("");
-  const [modal, setModal]               = useState(null); // null | {mode:"add"} | {mode:"edit", goal}
-  const [confirmDel, setConfirmDel]     = useState(null); // goalId
+  const [modal, setModal]               = useState(null);
+  const [confirmDel, setConfirmDel]     = useState(null);
+  const [saveIndicator, setSaveIndicator] = useState(false);
+
+  const saveTimer = useRef(null);
+
+  // ── Load persisted data on mount ──────────────────────────────────────────
+  useEffect(() => {
+    setGoals(loadFromStorage(STORAGE_KEYS.goals, INITIAL_GOALS));
+    setDaily(loadFromStorage(STORAGE_KEYS.daily, ""));
+    setWeeklyNotes(loadFromStorage(STORAGE_KEYS.weeklyNotes, { career:"", academics:"", health:"" }));
+    setWeeklyPri(loadFromStorage(STORAGE_KEYS.weeklyPri, ""));
+    setActiveQ(loadFromStorage(STORAGE_KEYS.activeQ, "Q1"));
+    setLoaded(true);
+  }, []);
+
+  // ── Auto-save goals whenever they change (debounced) ──────────────────────
+  useEffect(() => {
+    if (!loaded) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveToStorage(STORAGE_KEYS.goals, goals);
+      setSaveIndicator(true);
+      setTimeout(() => setSaveIndicator(false), 1500);
+    }, 400);
+  }, [goals, loaded]);
+
+  // ── Auto-save other fields ────────────────────────────────────────────────
+  useEffect(() => { if (loaded) saveToStorage(STORAGE_KEYS.daily, daily); }, [daily, loaded]);
+  useEffect(() => { if (loaded) saveToStorage(STORAGE_KEYS.weeklyNotes, weeklyNotes); }, [weeklyNotes, loaded]);
+  useEffect(() => { if (loaded) saveToStorage(STORAGE_KEYS.weeklyPri, weeklyPri); }, [weeklyPri, loaded]);
+  useEffect(() => { if (loaded) saveToStorage(STORAGE_KEYS.activeQ, activeQ); }, [activeQ, loaded]);
 
   const today = new Date().toLocaleDateString("en-IN", { weekday:"long", year:"numeric", month:"long", day:"numeric" });
 
@@ -299,6 +345,14 @@ export default function GoalTracker() {
   const list = goals[activeQ] || [];
   const overall = list.length ? Math.round(list.reduce((a,g)=>a+g.progress,0)/list.length) : 0;
 
+  if (!loaded) {
+    return (
+      <div style={{ minHeight:"100vh", background:"#0a0a0f", display:"flex", alignItems:"center", justifyContent:"center" }}>
+        <div style={{ fontFamily:"'DM Mono',monospace", fontSize:12, color:"#5a5a7a", letterSpacing:3 }}>LOADING YOUR QUESTS...</div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ minHeight:"100vh", background:"#0a0a0f", color:"#e8e8f0", fontFamily:"'DM Mono','Courier New',monospace" }}>
       <style>{`
@@ -315,6 +369,8 @@ export default function GoalTracker() {
         textarea:focus,input:focus,select:focus{border-color:rgba(255,255,255,.22)!important;outline:none}
         select option{background:#111118;color:#e8e8f0}
         .addgoalbtn{transition:all .2s}.addgoalbtn:hover{border-color:rgba(139,92,246,.5)!important;color:#9b7ff0!important;background:rgba(139,92,246,.06)!important}
+        @keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+        .save-indicator{animation:fadeIn .2s ease}
       `}</style>
 
       {/* ── Header ───────────────────────────────────────────────── */}
@@ -327,7 +383,14 @@ export default function GoalTracker() {
               <div style={{ fontSize:11, color:"#5a5a7a", marginTop:5 }}>{today}</div>
             </div>
             <div style={{ textAlign:"right" }}>
-              <div style={{ fontSize:10, letterSpacing:3, color:"#5a5a7a", marginBottom:8 }}>IDENTITY</div>
+              <div style={{ display:"flex", alignItems:"center", gap:8, justifyContent:"flex-end", marginBottom:8 }}>
+                {saveIndicator && (
+                  <div className="save-indicator" style={{ fontSize:9, letterSpacing:2, color:"#10b981", background:"rgba(16,185,129,0.1)", border:"1px solid rgba(16,185,129,0.2)", padding:"3px 10px", borderRadius:20 }}>
+                    ✓ SAVED
+                  </div>
+                )}
+                <div style={{ fontSize:10, letterSpacing:3, color:"#5a5a7a" }}>IDENTITY</div>
+              </div>
               <div style={{ fontSize:12, color:"#a0a0c0", lineHeight:1.9, fontStyle:"italic" }}>
                 I am a top AI Engineer.<br/>I am a builder who ships.<br/>I am someone who prioritizes health.
               </div>
